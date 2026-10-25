@@ -51,6 +51,17 @@ import com.tabek.mindfulpause.ui.theme.SurfaceGlass
 import com.tabek.mindfulpause.ui.theme.TextMuted
 import com.tabek.mindfulpause.ui.theme.TextPrimary
 
+/** Which subset of apps the picker is currently showing. */
+enum class AppFilter(val key: String) {
+    SOCIAL("social"),
+    ALL("all"),
+    ACTIVE("active");
+
+    companion object {
+        fun fromKey(key: String): AppFilter = entries.firstOrNull { it.key == key } ?: SOCIAL
+    }
+}
+
 @Composable
 fun AppPicker(
     apps: List<AppInfo>,
@@ -58,16 +69,23 @@ fun AppPicker(
     blockedPackages: Set<String>,
     onToggle: (String, Boolean) -> Unit,
     onOpenBlock: (String) -> Unit,
-    showAllApps: Boolean,
+    filter: AppFilter,
     loading: Boolean,
     error: String?,
-    onShowAllAppsChange: (Boolean) -> Unit,
+    onFilterChange: (AppFilter) -> Unit,
     onRetry: () -> Unit,
 ) {
-    var query by rememberSaveable(showAllApps) { mutableStateOf("") }
-    val ordered = remember(apps, showAllApps) {
+    var query by rememberSaveable(filter) { mutableStateOf("") }
+    val ordered = remember(apps, filter, tracked, blockedPackages) {
         apps.asSequence()
-            .filter { showAllApps || it.isSocial }
+            .filter {
+                when (filter) {
+                    AppFilter.SOCIAL -> it.isSocial
+                    AppFilter.ALL -> true
+                    AppFilter.ACTIVE ->
+                        it.packageName in tracked || it.packageName in blockedPackages
+                }
+            }
             .sortedWith(
                 compareByDescending<AppInfo> { it.usageTimeMs }
                     .thenBy { it.label.lowercase() }
@@ -79,12 +97,27 @@ fun AppPicker(
     }
 
     GlassCard {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            TextButton(onClick = { onShowAllAppsChange(false) }) {
-                Text("Соцсети", color = if (!showAllApps) Accent else TextMuted)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            TextButton(onClick = { onFilterChange(AppFilter.SOCIAL) }) {
+                Text(
+                    "Соцсети",
+                    color = if (filter == AppFilter.SOCIAL) Accent else TextMuted,
+                    fontSize = 13.sp,
+                )
             }
-            TextButton(onClick = { onShowAllAppsChange(true) }) {
-                Text("Все приложения", color = if (showAllApps) Accent else TextMuted)
+            TextButton(onClick = { onFilterChange(AppFilter.ACTIVE) }) {
+                Text(
+                    "Активные",
+                    color = if (filter == AppFilter.ACTIVE) Accent else TextMuted,
+                    fontSize = 13.sp,
+                )
+            }
+            TextButton(onClick = { onFilterChange(AppFilter.ALL) }) {
+                Text(
+                    "Все",
+                    color = if (filter == AppFilter.ALL) Accent else TextMuted,
+                    fontSize = 13.sp,
+                )
             }
         }
 
@@ -115,9 +148,13 @@ fun AppPicker(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    if (query.isBlank() && !showAllApps) "Соцсети не найдены. Откройте «Все приложения»."
-                    else if (query.isBlank()) "Нет доступных приложений"
-                    else "Ничего не найдено",
+                    when {
+                        query.isNotBlank() -> "Ничего не найдено"
+                        filter == AppFilter.SOCIAL -> "Соцсети не найдены. Откройте «Все»."
+                        filter == AppFilter.ACTIVE ->
+                            "Нет приложений с паузой или блокировкой"
+                        else -> "Нет доступных приложений"
+                    },
                     color = TextMuted,
                     fontSize = 14.sp,
                 )

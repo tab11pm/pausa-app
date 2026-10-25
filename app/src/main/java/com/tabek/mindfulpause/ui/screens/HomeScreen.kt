@@ -41,7 +41,8 @@ fun HomeScreen(
     val apps by vm.installedApps.collectAsState()
     val appsLoading by vm.appsLoading.collectAsState()
     val appsError by vm.appsError.collectAsState()
-    var showAllApps by rememberSaveable { mutableStateOf(false) }
+    var appFilter by rememberSaveable { mutableStateOf(AppFilter.SOCIAL.key) }
+    val filter = remember(appFilter) { AppFilter.fromKey(appFilter) }
     val config by vm.pauseConfig.collectAsState()
     val timedBlocks by vm.timedBlocks.collectAsState()
     val dailyLimits by vm.dailyLimits.collectAsState()
@@ -56,8 +57,8 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         vm.refreshUsageStats()
     }
-    LaunchedEffect(showAllApps) {
-        vm.loadApps(allApps = showAllApps)
+    LaunchedEffect(filter) {
+        vm.loadApps(allApps = filter != AppFilter.SOCIAL)
     }
 
     Column(
@@ -140,11 +141,11 @@ fun HomeScreen(
             blockedPackages = blockedPackages,
             onToggle = vm::toggleApp,
             onOpenBlock = { sheetPackage = it },
-            showAllApps = showAllApps,
+            filter = filter,
             loading = appsLoading,
             error = appsError,
-            onShowAllAppsChange = { showAllApps = it },
-            onRetry = { vm.loadApps(allApps = showAllApps) },
+            onFilterChange = { appFilter = it.key },
+            onRetry = { vm.loadApps(allApps = filter != AppFilter.SOCIAL) },
         )
         Spacer(Modifier.height(40.dp))
     }
