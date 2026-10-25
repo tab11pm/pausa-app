@@ -159,6 +159,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val trackedApps: StateFlow<Set<String>> =
         repo.trackedApps.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    /** Packages the user forced into the "Соцсети" tab (delta over auto-detect). */
+    val socialAdded: StateFlow<Set<String>> =
+        repo.socialAdded.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Packages the user forced out of the "Соцсети" tab (delta over auto-detect). */
+    val socialRemoved: StateFlow<Set<String>> =
+        repo.socialRemoved.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     val pauseConfig: StateFlow<PauseConfig?> =
         repo.pauseConfig.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -236,7 +244,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val ctx = getApplication<Application>()
                     val cached = _installedApps.value
                     val apps = withContext(Dispatchers.IO) {
-                        loadLaunchableApps(ctx, socialOnly = !allApps, cachedApps = cached)
+                        loadLaunchableApps(
+                            ctx,
+                            socialOnly = !allApps,
+                            socialAdded = socialAdded.value,
+                            socialRemoved = socialRemoved.value,
+                            cachedApps = cached,
+                        )
                     }
                     val usageMap = withContext(Dispatchers.IO) {
                         if (hasUsageStatsPermission(ctx)) getUsageStats(ctx) else emptyMap()
@@ -274,6 +288,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleApp(packageName: String, tracked: Boolean) =
         viewModelScope.launch { repo.setAppTracked(packageName, tracked) }
+
+    // ---- Social-list edit session --------------------------------------
+    //
+    // Edits are staged in a draft so the whole session is either committed in
+    // one write ("Готово") or dropped with no I/O at all ("Отмена").
+
+    /** (added, removed) delta staged for the current edit session, if any. */
+    private var socialDraft: Pair<Set<String>, Set<String>>? = null
+
+    /** isSocial per package at the moment edit mode started, for rollback. */
+    private var socialBaseline: Map<String, Boolean> = emptyMap()
+
+    /** Open an edit session; must be called before the first toggle. */
+    fun beginSocialEdit() {
+        socialBaseline = _installedApps.value.associate { it.packageName to it.isSocial }
+        socialDraft = socialAdded.value to socialRemoved.value
+    }
+
+    /**
+     * Stage a membership change for the current session. Only the in-memory
+     * list and the draft are touched — nothing is written until commit.
+     */
+    fun stageSocialOverride(packageName: String, isSocial: Boolean) {
+        val (added, removed) = socialDraft ?: return
+        socialDraft = if (isSocial) {
+            (added + packageName) to (removed - packageName)
+        } else {
+            (added - packageName) to (removed + packageName)
+        }
+        _installedApps.value = _installedApps.value.map {
+            if (it.packageName == packageName) it.copy(isSocial = isSocial) else it
+        }
+    }
+
+    /** Keep the staged edits: one DataStore write for the whole session. */
+    fun commitSocialEdit() {
+        val draft = socialDraft ?: return
+        socialDraft = null
+        viewModelScope.launch { repo.setSocialOverrides(draft.first, draft.second) }
+    }
+
+    /** Drop the staged edits and roll the list back to how it was on entry. */
+    fun cancelSocialEdit() {
+        socialDraft = null
+        _installedApps.value = _installedApps.value.map {
+            it.copy(isSocial = socialBaseline[it.packageName] ?: it.isSocial)
+        }
+    }
 
     fun setBreathing(enabled: Boolean, seconds: Int? = null) =
         viewModelScope.launch { repo.setBreathing(enabled, seconds) }

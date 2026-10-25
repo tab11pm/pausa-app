@@ -27,4 +27,24 @@ class SocialAppsTest : TestCase() {
         assertTrue(isSocialApp("org.telegram.messenger", ApplicationInfo.CATEGORY_UNDEFINED))
         assertTrue(isSocialApp("com.google.android.youtube", ApplicationInfo.CATEGORY_VIDEO))
     }
+
+    fun testUserAddedPackageIsSocialEvenWhenAutoDetectSaysNo() {
+        assertTrue(
+            isSocialApp(
+                "com.example.custom",
+                ApplicationInfo.CATEGORY_PRODUCTIVITY,
+                socialAdded = setOf("com.example.custom"),
+            )
+        )
+    }
+
+    fun testUserRemovedPackageIsNotSocialEvenWhenAutoDetectSaysYes() {
+        assertFalse(
+            isSocialApp(
+                "com.instagram.android",
+                ApplicationInfo.CATEGORY_SOCIAL,
+                socialRemoved = setOf("com.instagram.android"),
+            )
+        )
+    }
 }

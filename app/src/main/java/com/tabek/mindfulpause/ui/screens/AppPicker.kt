@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Search
@@ -74,16 +75,25 @@ fun AppPicker(
     error: String?,
     onFilterChange: (AppFilter) -> Unit,
     onRetry: () -> Unit,
+    editingSocial: Boolean,
+    onEditStart: () -> Unit,
+    onEditDone: () -> Unit,
+    onEditCancel: () -> Unit,
+    onToggleSocial: (String, Boolean) -> Unit,
 ) {
-    var query by rememberSaveable(filter) { mutableStateOf("") }
-    val ordered = remember(apps, filter, tracked, blockedPackages) {
+    var query by rememberSaveable(filter, editingSocial) { mutableStateOf("") }
+    val ordered = remember(apps, filter, editingSocial, tracked, blockedPackages) {
         apps.asSequence()
             .filter {
-                when (filter) {
-                    AppFilter.SOCIAL -> it.isSocial
-                    AppFilter.ALL -> true
-                    AppFilter.ACTIVE ->
-                        it.packageName in tracked || it.packageName in blockedPackages
+                // In edit mode show every app so the user can pick the social set.
+                when {
+                    editingSocial -> true
+                    else -> when (filter) {
+                        AppFilter.SOCIAL -> it.isSocial
+                        AppFilter.ALL -> true
+                        AppFilter.ACTIVE ->
+                            it.packageName in tracked || it.packageName in blockedPackages
+                    }
                 }
             }
             .sortedWith(
@@ -97,7 +107,10 @@ fun AppPicker(
     }
 
     GlassCard {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             TextButton(onClick = { onFilterChange(AppFilter.SOCIAL) }) {
                 Text(
                     "Соцсети",
@@ -119,6 +132,34 @@ fun AppPicker(
                     fontSize = 13.sp,
                 )
             }
+            Spacer(Modifier.weight(1f))
+            if (filter == AppFilter.SOCIAL) {
+                if (editingSocial) {
+                    TextButton(onClick = onEditCancel) {
+                        Text("Отмена", color = TextMuted, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = onEditDone) {
+                        Text("Готово", color = Accent, fontSize = 13.sp)
+                    }
+                } else {
+                    IconButton(onClick = onEditStart) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Редактировать список соцсетей",
+                            tint = TextMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (editingSocial) {
+            Text(
+                "Отметьте приложения, которые должны быть в списке «Соцсети».",
+                color = TextMuted,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
 
         if (loading) {
@@ -167,10 +208,14 @@ fun AppPicker(
             itemsIndexed(visible, key = { _, app -> app.packageName }) { i, app ->
                 AppRow(
                     app = app,
-                    checked = app.packageName in tracked,
-                    blocked = app.packageName in blockedPackages,
-                    onCheckedChange = { onToggle(app.packageName, it) },
+                    checked = if (editingSocial) app.isSocial else app.packageName in tracked,
+                    blocked = if (editingSocial) false else app.packageName in blockedPackages,
+                    onCheckedChange = { checked ->
+                        if (editingSocial) onToggleSocial(app.packageName, checked)
+                        else onToggle(app.packageName, checked)
+                    },
                     onLockClick = { onOpenBlock(app.packageName) },
+                    hideLock = editingSocial,
                 )
                 if (i < visible.lastIndex) {
                     HorizontalDivider(
@@ -225,6 +270,7 @@ private fun AppRow(
     blocked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     onLockClick: () -> Unit,
+    hideLock: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -253,13 +299,16 @@ private fun AppRow(
                 )
             }
         }
-        // Lock button — opens the blocking sheet for this app.
-        IconButton(onClick = onLockClick) {
-            Icon(
-                imageVector = if (blocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                contentDescription = "Блокировка",
-                tint = if (blocked) Accent else TextMuted,
-            )
+        // Lock button — opens the blocking sheet for this app. Hidden while the
+        // user is editing the social list, where the switch means something else.
+        if (!hideLock) {
+            IconButton(onClick = onLockClick) {
+                Icon(
+                    imageVector = if (blocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = "Блокировка",
+                    tint = if (blocked) Accent else TextMuted,
+                )
+            }
         }
         Switch(
             checked = checked,

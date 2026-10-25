@@ -43,6 +43,8 @@ fun HomeScreen(
     val appsError by vm.appsError.collectAsState()
     var appFilter by rememberSaveable { mutableStateOf(AppFilter.SOCIAL.key) }
     val filter = remember(appFilter) { AppFilter.fromKey(appFilter) }
+    // Edit mode for the "Соцсети" tab: shows every app, the switch = social membership.
+    var editingSocial by rememberSaveable { mutableStateOf(false) }
     val config by vm.pauseConfig.collectAsState()
     val timedBlocks by vm.timedBlocks.collectAsState()
     val dailyLimits by vm.dailyLimits.collectAsState()
@@ -57,8 +59,9 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         vm.refreshUsageStats()
     }
-    LaunchedEffect(filter) {
-        vm.loadApps(allApps = filter != AppFilter.SOCIAL)
+    LaunchedEffect(filter, editingSocial) {
+        // Editing the social list needs the full app list to pick from.
+        vm.loadApps(allApps = filter != AppFilter.SOCIAL || editingSocial)
     }
 
     Column(
@@ -144,8 +147,28 @@ fun HomeScreen(
             filter = filter,
             loading = appsLoading,
             error = appsError,
-            onFilterChange = { appFilter = it.key },
-            onRetry = { vm.loadApps(allApps = filter != AppFilter.SOCIAL) },
+            onFilterChange = {
+                // Switching tabs ends the session and keeps whatever was staged,
+                // matching "Готово" rather than silently dropping the edits.
+                if (editingSocial) vm.commitSocialEdit()
+                appFilter = it.key
+                editingSocial = false
+            },
+            onRetry = { vm.loadApps(allApps = filter != AppFilter.SOCIAL || editingSocial) },
+            editingSocial = editingSocial,
+            onEditStart = {
+                vm.beginSocialEdit()
+                editingSocial = true
+            },
+            onEditDone = {
+                vm.commitSocialEdit()
+                editingSocial = false
+            },
+            onEditCancel = {
+                vm.cancelSocialEdit()
+                editingSocial = false
+            },
+            onToggleSocial = vm::stageSocialOverride,
         )
         Spacer(Modifier.height(40.dp))
     }
