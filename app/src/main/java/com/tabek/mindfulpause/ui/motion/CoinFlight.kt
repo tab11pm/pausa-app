@@ -6,9 +6,9 @@ import kotlin.math.*
 internal class CoinFlight(timing: CollectionTiming, private val slot: Int) {
     val stack = timing.stackSize(slot)
     private val impact = timing.impact(slot)
-    private val floor = 76f - slot * min(10f, 50f / max(1, timing.slots - 1))
+    private val floor = timing.floorY(slot)
     private val restX = (slot % 3 - 1) * 5f
-    private val fall = 36f + 1.65f * floor
+    private val fall = timing.fallMs(slot)
     var layer = -1
     var x = 0f
     var y = 0f

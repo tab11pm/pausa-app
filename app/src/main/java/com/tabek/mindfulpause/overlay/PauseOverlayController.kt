@@ -7,10 +7,10 @@ import android.hardware.input.InputManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.SoundPool
 import android.view.HapticFeedbackConstants
 import com.tabek.mindfulpause.ui.motion.WindowDecision
 import com.tabek.mindfulpause.ui.motion.Motion
+import com.tabek.mindfulpause.ui.motion.mediaSoundPool
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
@@ -73,10 +73,7 @@ class PauseOverlayController(
     // Keep short cues alive after the user closes the window.
     private val loadedSounds = mutableSetOf<Int>()
     private val sounds = runCatching {
-        SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        ).build().apply {
+        mediaSoundPool(2)?.apply {
             setOnLoadCompleteListener { _, id, status -> if (status == 0) loadedSounds.add(id) }
         }
     }.getOrNull()

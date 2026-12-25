@@ -41,6 +41,30 @@ class MotionTest {
         assertEquals(CollectionTiming(12).closed, CollectionTiming(1000).closed)
     }
 
+    @Test fun soundFollowsTheFirstContactOfEachVisibleCoinOrStack() {
+        for (n in listOf(0, 1, 4, 10, 11, 12, 1000)) {
+            val t = CollectionTiming(n)
+            for (slot in 0 until t.slots) {
+                val rim = t.impact(slot).toFloat()
+                val contact = rim + t.fallMs(slot)
+                val coin = CoinFlight(t, slot)
+                coin.update(contact)
+                assertEquals(t.floorY(slot), coin.y, .001f)
+                assertNull(t.landingBetween(rim, contact - 1f))
+                assertEquals(slot, t.landingBetween(contact - 1f, contact))
+                assertNull(t.landingBetween(contact, contact + 16f))
+                assertNull(t.landingBetween(rim, contact + 200f))
+            }
+            for (frame in listOf(8, 17, 33, 64)) {
+                val hits = (frame..t.closed step frame).mapNotNull { ms ->
+                    t.landingBetween((ms - frame).toFloat(), ms.toFloat())
+                }
+                assertEquals((0 until t.slots).toList(), hits)
+            }
+            assertNull(t.landingBetween(0f, t.closed.toFloat()))
+        }
+    }
+
     @Test fun eachCoinFacesForwardAloneThenLandsBelowTheRim() {
         val timing = CollectionTiming(12)
         val coins = List(timing.slots) { CoinFlight(timing, it) }

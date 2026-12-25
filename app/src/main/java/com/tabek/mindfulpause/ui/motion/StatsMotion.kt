@@ -15,6 +15,17 @@ internal class CollectionTiming(val count: Int) {
 
     fun stackSize(slot: Int) = if (slot == individual) count - individual else 0
 
+    fun floorY(slot: Int) = 76f - slot * minOf(10f, 50f / maxOf(1, slots - 1))
+    fun fallMs(slot: Int) = 36f + 1.65f * floorY(slot)
+
+    fun landingBetween(previousMs: Float, ms: Float): Int? {
+        // After a stalled frame, never play a backlog of impacts.
+        val slot = minOf(slots, collected(ms)) - 1
+        if (slot < 0) return null
+        val contact = impact(slot) + fallMs(slot)
+        return slot.takeIf { previousMs < contact && ms >= contact && ms - contact < 120f }
+    }
+
     fun collected(ms: Float): Int {
         for (i in 0 until slots) if (ms < impact(i)) return i
         return count

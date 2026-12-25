@@ -44,7 +44,7 @@ fun SettingsScreen(vm: MainViewModel) {
             )
             Spacer(Modifier.height(12.dp))
             GlassCard {
-                ToggleRow("Звуки интерфейса", "Загрузка приложений, кнопки и выход",
+                ToggleRow("Звуки интерфейса", "Загрузка, капсула, кнопки и выход",
                     cfg.exitSound, vm::setExitSound)
             }
         }

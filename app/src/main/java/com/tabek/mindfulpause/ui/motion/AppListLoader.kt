@@ -2,7 +2,6 @@ package com.tabek.mindfulpause.ui.motion
 
 import android.content.Context
 import android.graphics.Paint
-import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.SystemClock
 import androidx.compose.animation.core.LinearEasing
@@ -70,12 +69,7 @@ internal fun rememberLoadPhase(loading: Boolean, soundEnabled: Boolean): State<F
 }
 
 private fun playErosion(context: Context): SoundPool? {
-    val pool = runCatching {
-        SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        ).build()
-    }.getOrNull() ?: return null
+    val pool = mediaSoundPool(1) ?: return null
     return try {
         pool.setOnLoadCompleteListener { player, id, status ->
             if (status == 0) runCatching { player.play(id, .63f, .63f, 1, 0, 1f) }

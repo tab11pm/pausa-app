@@ -38,14 +38,15 @@ private val Period.title get() = when (this) {
 @Composable
 fun StatsScreen(vm: MainViewModel) {
     val state by vm.stats.collectAsState()
+    val config by vm.pauseConfig.collectAsState()
     StatsContent(state, vm.introPlayed, { vm.introPlayed = true }, vm.selectedPackage,
-        { vm.selectedPackage = it }, vm::setPeriod)
+        { vm.selectedPackage = it }, vm::setPeriod, soundEnabled = config?.exitSound == true)
 }
 
 @Composable
 internal fun StatsContent(
     state: StatsState, played: Boolean, markPlayed: () -> Unit, selected: String?,
-    select: (String?) -> Unit, setPeriod: (Period) -> Unit,
+    select: (String?) -> Unit, setPeriod: (Period) -> Unit, soundEnabled: Boolean,
 ) {
     val motion = motionEnabled()
     val art = rememberArt(state.apps)
@@ -53,6 +54,8 @@ internal fun StatsContent(
     val empty = state.apps?.isEmpty() == true
     val latest by rememberUpdatedState(state)
     var intro by remember { mutableStateOf(!played) }
+    val collecting = intro && !empty && !state.failed && motion
+    val sounds by rememberCapsuleSounds(collecting && soundEnabled && state.apps != null)
     var snapshot by remember { mutableStateOf(emptyList<String>()) }
     val timing = remember(snapshot) { CollectionTiming(snapshot.size) }
     val clock = remember { Animatable(0f) }
@@ -79,8 +82,15 @@ internal fun StatsContent(
         }
         markPlayed()
         snapshot = state.apps.map { it.packageName }
-        val closed = CollectionTiming(snapshot.size).closed
-        clock.animateTo(closed.toFloat(), tween(closed, easing = LinearEasing))
+        val plan = CollectionTiming(snapshot.size)
+        var previous = clock.value
+        clock.animateTo(plan.closed.toFloat(), tween(plan.closed, easing = LinearEasing)) {
+            plan.landingBetween(previous, value)?.let { slot ->
+                if (intro) sounds?.land(slot, plan.stackSize(slot) > 0)
+            }
+            previous = value
+        }
+        if (intro) sounds?.seal()
         if (latest.summary == null) {
             waiting = true
             snapshotFlow { latest.summary }.first { it != null }
@@ -95,7 +105,6 @@ internal fun StatsContent(
             select(null)
         }
     }
-    val collecting = intro && !empty && !state.failed && motion
     // Both the badge and the coin resolve the same icon, even when it arrives mid-flight.
     val coins = if (collecting) List(timing.slots) { art.art(snapshot[it]) } else emptyList()
     val hidden = if (collecting) Modifier.clearAndSetSemantics {} else Modifier
