@@ -11,12 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,11 +98,11 @@ internal fun StatsContent(
             snapshotFlow { latest.summary }.first { it != null }
             waiting = false
         }
-        morph.animateTo(1f, tween(Motion.MORPH))
+        morph.animateTo(1f, tween(Motion.MORPH, easing = LinearEasing))
         intro = false
     }
     LaunchedEffect(summary) {
-        if (summary != null && summary.indexFor(selectedPkg) == 0) {
+        if (summary != null && selectedPkg != null && summary.indexFor(selectedPkg) == 0) {
             selectedPkg = null
             select(null)
         }
@@ -110,6 +112,8 @@ internal fun StatsContent(
     val hidden = if (collecting) Modifier.clearAndSetSemantics {} else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().background(Midnight).onGloballyPositioned { origin = it.positionInRoot() }) {
         val compact = maxHeight < 510.dp
+        val fontScale = LocalDensity.current.fontScale
+        val ringHeight = (maxHeight - statsCardHeight(maxWidth, fontScale) - 164.dp).coerceIn(244.dp, 288.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll, enabled = detail == null && (!collecting || compact))
                 .then(if (detail == null) Modifier else Modifier.clearAndSetSemantics {}),
@@ -145,12 +149,14 @@ internal fun StatsContent(
             }
             val page = summary?.let { it.page(it.indexFor(selectedPkg)) }
             val info = art.art(page?.packageName.orEmpty())
-            val reveal = { if (collecting) morph.value else 1f }
-            Box(Modifier.fillMaxWidth().height(288.dp), contentAlignment = Alignment.Center) {
-                if (collecting) Capsule(coins, timing, { clock.value }, { morph.value },
+            val entrance = { if (collecting) morph.value else 1f }
+            val reveal = { FastOutSlowInEasing.transform(entrance()) }
+            val separateLabels = fontScale > 1.15f || (summary?.total ?: 0) > 999
+            Box(Modifier.fillMaxWidth().height(ringHeight), contentAlignment = Alignment.Center) {
+                if (collecting) Capsule(coins, timing, { clock.value }, reveal,
                     Modifier.matchParentSize().graphicsLayer {
                         // Keep the loading silhouette in place when the first package list arrives.
-                        alpha = (.48f + .52f * (clock.value / Motion.APPEAR).unit()) * (1f - morph.value)
+                        alpha = (.48f + .52f * (clock.value / Motion.APPEAR).unit()) * (1f - reveal())
                     })
                 if (page != null) {
                     ParticleRing(page.share, info.tint, reveal, motion, Modifier.matchParentSize().graphicsLayer {
@@ -159,21 +165,25 @@ internal fun StatsContent(
                     Box(hidden.graphicsLayer {
                         alpha = reveal()
                         translationY = 22.dp.toPx()*(1f-reveal())
-                    }) { RingNumbers(page, motion) }
+                    }) { RingNumbers(page, motion, separateLabels) }
                 }
             }
             Box(contentAlignment = Alignment.TopCenter) {
                 if (collecting) CollectionLabel(coins, timing, { clock.value }, waiting,
-                    Modifier.padding(horizontal = 18.dp).graphicsLayer { alpha = (1f-morph.value*2f).unit() })
+                    Modifier.padding(horizontal = 18.dp).graphicsLayer { alpha = (1f - reveal() * 2f).unit() })
                 if (summary != null && page != null) {
                     Column(hidden.fillMaxWidth().graphicsLayer {
-                        alpha = ((reveal()-.42f)/.58f).unit()
-                        translationY = 56.dp.toPx()*(1f-reveal())
-                    }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(info.label, Modifier.padding(horizontal = 16.dp), color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
-                        Text("Продолжил · ${page.continued}", color = Mist, fontSize = 14.sp)
-                        StatsPager(summary, art, selectedPkg, motion, detail?.app?.packageName, enabled = !collecting,
+                        alpha = ((entrance() - .09f) / .77f).unit()
+                    }) {
+                        if (separateLabels) {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Передумал · ${page.reflected} из ${page.total}", color = TextPrimary, fontSize = 15.sp)
+                                Text("Продолжил · ${page.continued}", color = Mist, fontSize = 14.sp)
+                            }
+                        }
+                        StatsPager(summary, art, selectedPkg, motion, detail?.app?.packageName,
+                            enabled = !collecting, reveal = entrance,
                             select = { selectedPkg = it; select(it) }, open = { detail = it })
                         AllStats(summary)
                     }
@@ -187,34 +197,36 @@ internal fun StatsContent(
 }
 
 @Composable
-private fun RingNumbers(app: AppBreakdown, motion: Boolean) {
-    AnimatedContent(app, transitionSpec = {
-        if (motion) (slideInVertically(tween(Motion.SUMMARY)) { it/3 } + fadeIn(tween(Motion.SUMMARY)))
-            .togetherWith(slideOutVertically(tween(Motion.SUMMARY)) { -it/3 } + fadeOut())
+private fun RingNumbers(app: AppBreakdown, motion: Boolean, separateLabels: Boolean) {
+    AnimatedContent(app, Modifier.clipToBounds(), transitionSpec = {
+        if (motion) (slideInVertically(tween(Motion.SUMMARY)) { it } + fadeIn(tween(190, 60)))
+            .togetherWith(slideOutVertically(tween(Motion.SUMMARY)) { -it } + fadeOut(tween(160)))
         else EnterTransition.None togetherWith ExitTransition.None
     }, label = "Решения") { item ->
         Column(Modifier.width(158.dp).semantics(mergeDescendants = true) {},
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${item.reflected} из ${item.total}", color = TextPrimary, fontWeight = FontWeight.Bold,
-                fontSize = if (item.total < 100) 24.sp else 18.sp, textAlign = TextAlign.Center)
-            Text("Передумал", color = Mist, fontSize = 14.sp)
-            Text("${item.percent}%", color = Ice, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (separateLabels) {
+                Text("${item.percent}%", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+            } else {
+                Text("${item.reflected} из ${item.total}", color = TextPrimary, fontWeight = FontWeight.Bold,
+                    fontSize = if (item.total < 100) 23.sp else 20.sp)
+                Text("Передумал · ${item.percent}%", color = Ice, fontSize = 13.sp)
+                Text("Продолжил · ${item.continued}", color = Mist, fontSize = 13.sp)
+            }
         }
     }
 }
 
 @Composable
 private fun AllStats(s: Stats) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 22.dp)) {
-        SectionTitle("ВСЕ ПРИЛОЖЕНИЯ")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigStat(Modifier.weight(1f), "${s.streakDays}", "дней подряд", true)
-            BigStat(Modifier.weight(1f), "${s.reflectPercent}%", "передумал", false)
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigStat(Modifier.weight(1f), "${s.reflected}", "вышел", false)
-            BigStat(Modifier.weight(1f), "${s.continued}", "продолжил", false)
+    val shape = RoundedCornerShape(28.dp)
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxWidth().background(CardInk, shape).border(1.dp, Divider, shape)
+            .padding(horizontal = 20.dp, vertical = 16.dp)) {
+            SectionTitle("ВСЕ ПРИЛОЖЕНИЯ")
+            StatLine("Дней подряд", s.streakDays.toString())
+            StatLine("Передумал", "${s.reflected} · ${s.reflectPercent}%")
+            StatLine("Продолжил", s.continued.toString())
         }
         Spacer(Modifier.height(24.dp))
         SectionTitle("ВСЕ ПРИЛОЖЕНИЯ · ${s.perDay.size} ДН.")
@@ -234,16 +246,13 @@ private fun PeriodSelector(selected: Period, onSelect: (Period) -> Unit) {
 }
 
 @Composable
-private fun BigStat(modifier: Modifier, value: String, label: String, highlight: Boolean) {
-    GlassCard(modifier) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(value, color = if (highlight) Lagoon else TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(2.dp))
-            Text(label, color = Mist, fontSize = 13.sp)
-        }
+private fun StatLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = Mist, fontSize = 15.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(value, Modifier.weight(1f), color = TextPrimary, fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
     }
 }
 

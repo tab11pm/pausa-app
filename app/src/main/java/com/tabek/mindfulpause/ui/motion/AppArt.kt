@@ -15,8 +15,14 @@ import kotlinx.coroutines.withContext
 
 internal data class AppArt(val label: String, val icon: ImageBitmap? = null, val tint: Color = Iris)
 
+// Monochrome icons still need distinct, stable lighting when the order changes.
+private val neutralHues = floatArrayOf(277f, 329f, 16f, 188f, 156f)
+
+private fun fallbackTint(pkg: String): Color = if (pkg.isEmpty()) Iris else
+    Color.hsv(neutralHues[(pkg.hashCode() ushr 1) % neutralHues.size], .73f, 1f)
+
 internal fun Map<String, AppArt>.art(pkg: String): AppArt =
-    this[pkg] ?: AppArt(if (pkg.isEmpty()) "Все приложения" else pkg.substringAfterLast('.'))
+    this[pkg] ?: AppArt(if (pkg.isEmpty()) "Все приложения" else pkg.substringAfterLast('.'), tint = fallbackTint(pkg))
 
 @Composable
 internal fun rememberArt(apps: List<AppBreakdown>?): Map<String, AppArt> {
@@ -34,7 +40,7 @@ internal fun rememberArt(apps: List<AppBreakdown>?): Map<String, AppArt> {
 
 private fun PackageManager.loadArt(pkg: String): AppArt {
     val info = runCatching { getApplicationInfo(pkg, 0) }.getOrNull()
-        ?: return AppArt(pkg.substringAfterLast('.'))
+        ?: return AppArt(pkg.substringAfterLast('.'), tint = fallbackTint(pkg))
     val label = runCatching { getApplicationLabel(info).toString() }.getOrDefault(pkg.substringAfterLast('.'))
     return runCatching {
         val icon = getApplicationIcon(info)
@@ -48,7 +54,7 @@ private fun PackageManager.loadArt(pkg: String): AppArt {
         )
         // Sample saturated pixels so white launcher backgrounds don't wash out the light.
         val hsv = FloatArray(3)
-        var tint = Iris
+        var tint = fallbackTint(pkg)
         var best = .22f
         for (y in 3 until bitmap.height step 8) for (x in 3 until bitmap.width step 8) {
             val pixel = bitmap.getPixel(x, y)
@@ -62,5 +68,5 @@ private fun PackageManager.loadArt(pkg: String): AppArt {
         }
         bitmap.prepareToDraw()
         AppArt(label, bitmap.asImageBitmap(), tint)
-    }.getOrElse { AppArt(label) }
+    }.getOrElse { AppArt(label, tint = fallbackTint(pkg)) }
 }

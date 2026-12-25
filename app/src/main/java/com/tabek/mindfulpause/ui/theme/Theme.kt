@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 
 // Shared light and glass for the pause and statistics scenes.
 val Midnight = Color(0xFF080A14)
+val CardInk = Color(0xFF04050A)
 val Iris = Color(0xFF8275FF)
 val Ice = Color(0xFFC4D6FF)
 val Lagoon = Color(0xFF57E5D2)
