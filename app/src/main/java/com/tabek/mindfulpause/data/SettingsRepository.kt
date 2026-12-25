@@ -25,6 +25,7 @@ data class PauseConfig(
     val message: String,
     val timerEnabled: Boolean,
     val timerSeconds: Int,
+    val exitSound: Boolean = true,
 )
 
 /**
@@ -42,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val MESSAGE = stringPreferencesKey("message")
         val TIMER_ENABLED = booleanPreferencesKey("timer_enabled")
         val TIMER_SECONDS = intPreferencesKey("timer_seconds")
+        val EXIT_SOUND = booleanPreferencesKey("exit_sound")
         val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val REMINDER_MINUTES = intPreferencesKey("reminder_minutes")
         val REFLECTED_COUNT = intPreferencesKey("reflected_count")
@@ -54,7 +56,6 @@ class SettingsRepository(private val context: Context) {
     companion object {
         const val DEFAULT_BREATHING_SECONDS = 4
         const val DEFAULT_TIMER_SECONDS = 10
-        const val DEFAULT_MESSAGE = "Ты осознанно сюда заходишь?"
     }
 
     val trackedApps: Flow<Set<String>> =
@@ -88,6 +89,10 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    suspend fun setExitSound(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXIT_SOUND] = enabled }
+    }
+
     suspend fun setReminderEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REMINDER_ENABLED] = enabled }
     }
@@ -102,9 +107,10 @@ class SettingsRepository(private val context: Context) {
             breathingEnabled = p[Keys.BREATHING_ENABLED] ?: true,
             breathingSeconds = p[Keys.BREATHING_SECONDS] ?: DEFAULT_BREATHING_SECONDS,
             messageEnabled = p[Keys.MESSAGE_ENABLED] ?: true,
-            message = p[Keys.MESSAGE] ?: DEFAULT_MESSAGE,
+            message = p[Keys.MESSAGE].orEmpty(),
             timerEnabled = p[Keys.TIMER_ENABLED] ?: false,
             timerSeconds = p[Keys.TIMER_SECONDS] ?: DEFAULT_TIMER_SECONDS,
+            exitSound = p[Keys.EXIT_SOUND] ?: true,
         )
     }
 

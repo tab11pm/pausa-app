@@ -115,12 +115,7 @@ private fun dayStart(ms: Long): Long {
     return c.timeInMillis
 }
 
-/**
- * Build all statistics for a given period. [now] is the current time, passed
- * in so this stays a pure function. [days] controls how many day-buckets the
- * chart spans (e.g. 7 or 30) — only used for the per-day series.
- */
-fun computeStats(events: List<PauseEvent>, now: Long, period: Period, chartDays: Int): Stats {
+internal fun appBreakdown(events: List<PauseEvent>, now: Long, period: Period): List<AppBreakdown> {
     val todayStart = dayStart(now)
     val from = when (period) {
         Period.TODAY -> todayStart
@@ -129,11 +124,8 @@ fun computeStats(events: List<PauseEvent>, now: Long, period: Period, chartDays:
     }
     val scoped = events.filter { it.timestamp >= from }
 
-    val reflected = scoped.count { it.choice == Choice.REFLECTED }
-    val continued = scoped.count { it.choice == Choice.CONTINUED }
-
     // Per-app breakdown (within the period).
-    val perApp = scoped.groupBy { it.packageName }
+    return scoped.groupBy { it.packageName }
         .map { (pkg, evs) ->
             AppBreakdown(
                 packageName = pkg,
@@ -142,6 +134,15 @@ fun computeStats(events: List<PauseEvent>, now: Long, period: Period, chartDays:
             )
         }
         .sortedByDescending { it.total }
+}
+
+fun computeStats(
+    events: List<PauseEvent>, now: Long, period: Period, chartDays: Int,
+    perApp: List<AppBreakdown> = appBreakdown(events, now, period),
+): Stats {
+    val todayStart = dayStart(now)
+    val reflected = perApp.sumOf { it.reflected }
+    val continued = perApp.sumOf { it.continued }
 
     // Per-day chart series — always the last [chartDays] days regardless of period
     // so the bar chart has a stable x-axis.

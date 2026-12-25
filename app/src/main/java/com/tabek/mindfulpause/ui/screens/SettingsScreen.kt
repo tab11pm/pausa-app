@@ -42,6 +42,11 @@ fun SettingsScreen(vm: MainViewModel) {
                 onEnabled = vm::setMessageEnabled,
                 onChange = vm::setMessage,
             )
+            Spacer(Modifier.height(12.dp))
+            GlassCard {
+                ToggleRow("Звуки интерфейса", "Загрузка приложений, кнопки и выход",
+                    cfg.exitSound, vm::setExitSound)
+            }
         }
         Spacer(Modifier.height(24.dp))
 

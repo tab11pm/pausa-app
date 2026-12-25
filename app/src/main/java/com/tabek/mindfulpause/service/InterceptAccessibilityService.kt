@@ -180,6 +180,8 @@ class InterceptAccessibilityService : AccessibilityService() {
                 currentForeground, pkg, imePackage, packageName,
                 event.className?.toString(),
             )) return
+        // A confirmed swipe belongs only to the app that was underneath the pause.
+        if (overlay.isRevealing) overlay.dismiss()
         cancelReminder("app_switch:$pkg")
         val previous = currentForeground
         currentForeground = pkg
@@ -200,6 +202,7 @@ class InterceptAccessibilityService : AccessibilityService() {
         // Acts only on tracked apps (pause) or apps with a blocking rule.
         if (pkg !in trackedApps && !hasRule) return
 
+        if (overlay.isRewarding) overlay.dismiss()
         if (overlay.isShowing) return
 
         // 1) Active timed block → lock screen with countdown.
@@ -347,7 +350,7 @@ class InterceptAccessibilityService : AccessibilityService() {
         super.onDestroy()
         cancelReminder("service_destroyed")
         if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
-        if (::overlay.isInitialized) overlay.dismiss()
+        if (::overlay.isInitialized) overlay.release()
         scope.cancel()
     }
 

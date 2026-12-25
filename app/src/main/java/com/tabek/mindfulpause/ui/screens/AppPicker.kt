@@ -1,56 +1,42 @@
 package com.tabek.mindfulpause.ui.screens
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tabek.mindfulpause.data.AppInfo
-import com.tabek.mindfulpause.ui.theme.Accent
-import com.tabek.mindfulpause.ui.theme.AccentDeep
-import com.tabek.mindfulpause.ui.theme.Divider
-import com.tabek.mindfulpause.ui.theme.SurfaceGlass
-import com.tabek.mindfulpause.ui.theme.TextMuted
-import com.tabek.mindfulpause.ui.theme.TextPrimary
+import com.tabek.mindfulpause.ui.motion.AppListLoader
+import com.tabek.mindfulpause.ui.motion.rememberLoadPhase
+import com.tabek.mindfulpause.ui.theme.*
+import kotlinx.coroutines.launch
 
 /** Which subset of apps the picker is currently showing. */
 enum class AppFilter(val key: String) {
@@ -63,8 +49,21 @@ enum class AppFilter(val key: String) {
     }
 }
 
+internal fun appsForFilter(
+    apps: List<AppInfo>, filter: AppFilter, tracked: Set<String>, blocked: Set<String>,
+): List<AppInfo> = apps.filter { app ->
+    when (filter) {
+        AppFilter.SOCIAL -> app.isSocial
+        AppFilter.ACTIVE -> app.packageName in tracked || app.packageName in blocked
+        AppFilter.ALL -> true
+    }
+}.sortedWith(compareByDescending<AppInfo> { it.usageTimeMs }.thenBy { it.label.lowercase() })
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppPicker(
+    header: @Composable () -> Unit,
+    footer: @Composable () -> Unit,
     apps: List<AppInfo>,
     tracked: Set<String>,
     blockedPackages: Set<String>,
@@ -72,6 +71,7 @@ fun AppPicker(
     onOpenBlock: (String) -> Unit,
     filter: AppFilter,
     loading: Boolean,
+    soundEnabled: Boolean,
     error: String?,
     onFilterChange: (AppFilter) -> Unit,
     onRetry: () -> Unit,
@@ -82,147 +82,149 @@ fun AppPicker(
     onToggleSocial: (String, Boolean) -> Unit,
 ) {
     var query by rememberSaveable(filter, editingSocial) { mutableStateOf("") }
-    val ordered = remember(apps, filter, editingSocial, tracked, blockedPackages) {
-        apps.asSequence()
-            .filter {
-                // In edit mode show every app so the user can pick the social set.
-                when {
-                    editingSocial -> true
-                    else -> when (filter) {
-                        AppFilter.SOCIAL -> it.isSocial
-                        AppFilter.ALL -> true
-                        AppFilter.ACTIVE ->
-                            it.packageName in tracked || it.packageName in blockedPackages
-                    }
-                }
-            }
-            .sortedWith(
-                compareByDescending<AppInfo> { it.usageTimeMs }
-                    .thenBy { it.label.lowercase() }
-            ).toList()
+    val subset = if (editingSocial) AppFilter.ALL else filter
+    val active = subset == AppFilter.ACTIVE
+    val ordered = remember(apps, subset, if (active) tracked else null, if (active) blockedPackages else null) {
+        appsForFilter(apps, subset, tracked, blockedPackages)
     }
     val visible = remember(ordered, query) {
         if (query.isBlank()) ordered
         else ordered.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
 
-    GlassCard {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = { onFilterChange(AppFilter.SOCIAL) }) {
-                Text(
-                    "Соцсети",
-                    color = if (filter == AppFilter.SOCIAL) Accent else TextMuted,
-                    fontSize = 13.sp,
-                )
-            }
-            TextButton(onClick = { onFilterChange(AppFilter.ACTIVE) }) {
-                Text(
-                    "Активные",
-                    color = if (filter == AppFilter.ACTIVE) Accent else TextMuted,
-                    fontSize = 13.sp,
-                )
-            }
-            TextButton(onClick = { onFilterChange(AppFilter.ALL) }) {
-                Text(
-                    "Все",
-                    color = if (filter == AppFilter.ALL) Accent else TextMuted,
-                    fontSize = 13.sp,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            if (filter == AppFilter.SOCIAL) {
-                if (editingSocial) {
-                    TextButton(onClick = onEditCancel) {
-                        Text("Отмена", color = TextMuted, fontSize = 13.sp)
+    var searching by rememberSaveable(filter, editingSocial) { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val phase = rememberLoadPhase(loading, soundEnabled)
+    val scope = rememberCoroutineScope()
+    val filters = listOf(AppFilter.SOCIAL, AppFilter.ACTIVE, AppFilter.ALL)
+    fun closeSearch() {
+        if (searching) scope.launch { list.scrollToItem(0) }
+        query = ""
+        searching = false
+    }
+    BackHandler(enabled = searching || editingSocial) {
+        if (searching) closeSearch() else onEditCancel()
+    }
+    val controls: @Composable (Boolean) -> Unit = { narrow ->
+        Column(Modifier.fillMaxWidth().background(Background).padding(horizontal = 20.dp)) {
+            if (searching) {
+                SearchField(query, { query = it }, ::closeSearch)
+            } else {
+                Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (editingSocial) "Соцсети" else "Приложения",
+                        Modifier.weight(1f).semantics { heading() }, color = TextPrimary, fontSize = if (narrow) 18.sp else 22.sp,
+                        letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
+                    if (filter == AppFilter.SOCIAL && !editingSocial) {
+                        IconButton(onClick = onEditStart) {
+                            Icon(Icons.Outlined.Edit, "Редактировать список соцсетей",
+                                Modifier.size(21.dp), tint = Mist)
+                        }
                     }
-                    TextButton(onClick = onEditDone) {
-                        Text("Готово", color = Accent, fontSize = 13.sp)
-                    }
-                } else {
-                    IconButton(onClick = onEditStart) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Редактировать список соцсетей",
-                            tint = TextMuted,
-                        )
-                    }
+                    IconButton(onClick = {
+                        searching = true
+                        scope.launch { list.scrollToItem(0) }
+                    }) { Icon(Icons.Outlined.Search, "Поиск приложений", tint = TextPrimary) }
                 }
             }
-        }
-
-        if (editingSocial) {
-            Text(
-                "Отметьте приложения, которые должны быть в списке «Соцсети».",
-                color = TextMuted,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-
-        if (loading) {
-            Box(
-                Modifier.fillMaxWidth().padding(28.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp)
+            if (editingSocial) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onEditCancel) { Text("Отмена", color = Mist) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onEditDone) { Text("Готово", color = Accent) }
+                }
             }
-            return@GlassCard
-        }
-
-        if (error != null) {
-            Text(error, color = TextMuted, modifier = Modifier.padding(16.dp))
-            TextButton(onClick = onRetry) { Text("Повторить", color = Accent) }
-            return@GlassCard
-        }
-
-        SearchField(
-            query = query,
-            onQueryChange = { query = it },
-        )
-
-        if (visible.isEmpty()) {
-            Box(
-                Modifier.fillMaxWidth().padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    when {
-                        query.isNotBlank() -> "Ничего не найдено"
-                        filter == AppFilter.SOCIAL -> "Соцсети не найдены. Откройте «Все»."
-                        filter == AppFilter.ACTIVE ->
-                            "Нет приложений с паузой или блокировкой"
-                        else -> "Нет доступных приложений"
-                    },
-                    color = TextMuted,
-                    fontSize = 14.sp,
-                )
+            GlassTabs(listOf("Соцсети", "Активные", "Все"), filters.indexOf(filter)) { i ->
+                if (filters[i] != filter) {
+                    if (searching) closeSearch()
+                    else if (list.firstVisibleItemIndex > 0) scope.launch { list.scrollToItem(1) }
+                    onFilterChange(filters[i])
+                }
             }
-            return@GlassCard
+            Spacer(Modifier.height(9.dp))
         }
+    }
 
-        // A bounded viewport avoids composing every row inside Home's scroll container.
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-            itemsIndexed(visible, key = { _, app -> app.packageName }) { i, app ->
-                AppRow(
-                    app = app,
-                    checked = if (editingSocial) app.isSocial else app.packageName in tracked,
-                    blocked = if (editingSocial) false else app.packageName in blockedPackages,
-                    onCheckedChange = { checked ->
-                        if (editingSocial) onToggleSocial(app.packageName, checked)
-                        else onToggle(app.packageName, checked)
-                    },
-                    onLockClick = { onOpenBlock(app.packageName) },
-                    hideLock = editingSocial,
-                )
-                if (i < visible.lastIndex) {
-                    HorizontalDivider(
-                        color = Divider,
-                        thickness = 1.dp,
-                        modifier = Modifier.padding(start = 64.dp),
-                    )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val split = maxWidth >= 630.dp
+        val left = (maxWidth * .45f).coerceAtMost(420.dp)
+        val font = LocalDensity.current.fontScale
+        val narrow = (if (split) maxWidth - left else maxWidth) < 126.dp + 112.dp * font
+        val loaderHeight = (maxHeight * .4f / font.coerceAtLeast(1f)).coerceIn(136.dp, 300.dp)
+        val pin = maxHeight >= 270.dp + 54.dp * font
+        Row(Modifier.fillMaxSize()) {
+            if (split) {
+                Box(Modifier.width(left).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.CenterStart) { Column { header() } }
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = list,
+                contentPadding = PaddingValues(bottom = 22.dp)) {
+                item(key = "pause") {
+                    if (!split) AnimatedVisibility(!searching,
+                        enter = expandVertically(tween(265), Alignment.Bottom),
+                        exit = shrinkVertically(tween(215), Alignment.Bottom),
+                    ) { Column { header() } }
+                }
+                if (pin) stickyHeader(key = "controls") { controls(narrow) }
+                else item(key = "controls") { controls(narrow) }
+                if (editingSocial) item {
+                    Text("Отметь приложения для списка «Соцсети».", color = Mist, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp))
+                }
+                when {
+                    phase != null -> item(key = "loading") {
+                        val space by remember(list) {
+                            derivedStateOf {
+                                val layout = list.layoutInfo
+                                val top = layout.visibleItemsInfo.firstOrNull { it.key == "loading" }?.offset
+                                top?.let { layout.viewportEndOffset - it }
+                            }
+                        }
+                        val height = with(LocalDensity.current) { space?.toDp() ?: loaderHeight }
+                        AppListLoader(phase, Modifier.heightIn(max = height.coerceIn(136.dp, loaderHeight)))
+                    }
+                    error != null -> item {
+                        Column(Modifier.padding(20.dp)) {
+                            Text(error, color = TextMuted)
+                            TextButton(onClick = onRetry) { Text("Повторить") }
+                        }
+                    }
+                    visible.isEmpty() -> item {
+                        Column(Modifier.padding(horizontal = 22.dp, vertical = 16.dp)) {
+                            Text(when {
+                                query.isNotBlank() -> "Ничего не найдено"
+                                filter == AppFilter.SOCIAL -> "В списке соцсетей пока пусто"
+                                filter == AppFilter.ACTIVE -> "Пока нет приложений с паузой или блокировкой"
+                                else -> "Нет доступных приложений"
+                            }, color = Mist, fontSize = 15.sp)
+                            if (filter != AppFilter.ALL && !editingSocial) {
+                                TextButton(onClick = { closeSearch(); onFilterChange(AppFilter.ALL) }) {
+                                    Text("Все приложения")
+                                }
+                            }
+                        }
+                    }
+                    else -> itemsIndexed(visible, key = { _, app -> app.packageName }) { i, app ->
+                        Column {
+                            AppRow(
+                                app = app,
+                                checked = if (editingSocial) app.isSocial else app.packageName in tracked,
+                                blocked = !editingSocial && app.packageName in blockedPackages,
+                                onCheckedChange = { checked ->
+                                    if (editingSocial) onToggleSocial(app.packageName, checked)
+                                    else onToggle(app.packageName, checked)
+                                },
+                                onLockClick = { onOpenBlock(app.packageName) },
+                                hideLock = editingSocial,
+                            )
+                            if (i < visible.lastIndex) {
+                                HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp),
+                                    color = Divider.copy(.65f))
+                            }
+                        }
+                    }
+                }
+                if (visible.isNotEmpty() && !searching && phase == null && error == null) {
+                    item(key = "usage") { footer() }
                 }
             }
         }
@@ -230,36 +232,25 @@ fun AppPicker(
 }
 
 @Composable
-private fun SearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-) {
+private fun SearchField(query: String, onChange: (String) -> Unit, close: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalFocusManager.current
+    LaunchedEffect(Unit) { focus.requestFocus() }
     OutlinedTextField(
         value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).focusRequester(focus),
         placeholder = { Text("Поиск приложения", color = TextMuted, fontSize = 15.sp) },
-        leadingIcon = {
-            Icon(Icons.Filled.Search, contentDescription = null, tint = TextMuted)
-        },
+        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Accent) },
         trailingIcon = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Очистить", tint = TextMuted)
-                }
+            IconButton(onClick = { if (query.isBlank()) close() else onChange("") }) {
+                Icon(Icons.Outlined.Close, if (query.isBlank()) "Закрыть поиск" else "Очистить", tint = Mist)
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = TextPrimary,
-            unfocusedTextColor = TextPrimary,
-            focusedBorderColor = Accent,
-            unfocusedBorderColor = Divider,
-            cursorColor = Accent,
-        ),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
+        shape = RoundedCornerShape(18.dp),
     )
 }
 
@@ -270,57 +261,48 @@ private fun AppRow(
     blocked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     onLockClick: () -> Unit,
-    hideLock: Boolean = false,
+    hideLock: Boolean,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 20.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val iconPainter = remember(app.packageName) { app.icon?.let { IconPainter(it) } }
-        if (iconPainter != null) {
-            Image(
-                painter = iconPainter,
-                contentDescription = null,
-                modifier = Modifier.size(36.dp),
-            )
-        } else {
-            Box(Modifier.size(36.dp))
-        }
-        Spacer(Modifier.size(12.dp))
+        AppIcon(app)
+        Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
-            Text(app.label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(app.label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (app.usageTimeMs > 0) {
-                Text(
-                    formatUsageTime(app.usageTimeMs),
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                )
+                Spacer(Modifier.height(3.dp))
+                Text(formatUsageTime(app.usageTimeMs), color = TextMuted, fontSize = 13.sp, lineHeight = 17.sp)
             }
         }
-        // Lock button — opens the blocking sheet for this app. Hidden while the
-        // user is editing the social list, where the switch means something else.
         if (!hideLock) {
-            IconButton(onClick = onLockClick) {
-                Icon(
-                    imageVector = if (blocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                    contentDescription = "Блокировка",
-                    tint = if (blocked) Accent else TextMuted,
-                )
+            IconButton(onClick = onLockClick, modifier = Modifier.semantics {
+                stateDescription = if (blocked) "Есть ограничение" else "Без ограничений"
+            }) {
+                Icon(if (blocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                    "Блокировка и лимит для ${app.label}", Modifier.size(20.dp),
+                    tint = if (blocked) Lagoon else TextMuted)
             }
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = TextPrimary,
-                checkedTrackColor = AccentDeep,
-                uncheckedThumbColor = TextMuted,
-                uncheckedTrackColor = SurfaceGlass,
-                uncheckedBorderColor = Divider,
-            ),
-        )
+        Spacer(Modifier.width(6.dp))
+        PauseSwitch(checked, onCheckedChange, Modifier.semantics {
+            contentDescription = if (hideLock) "В списке соцсетей, ${app.label}" else "Пауза для ${app.label}"
+        })
+    }
+}
+
+@Composable
+internal fun AppIcon(app: AppInfo) {
+    val icon = remember(app.icon) { app.icon?.toBitmap(128, 128)?.asImageBitmap() }
+    if (icon != null) {
+        Image(icon, null, Modifier.size(42.dp))
+    } else {
+        Box(Modifier.size(42.dp).background(SurfaceElevated, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center) {
+            Text(app.label.take(1), color = Ice, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -338,26 +320,4 @@ private fun formatUsageTime(ms: Long): String {
     }
     // Usage is aggregated over the last 7 days, so label it as a weekly total.
     return "$time за неделю"
-}
-
-/** Wraps a Drawable app icon as a Compose Painter. */
-private class IconPainter(
-    private val drawable: android.graphics.drawable.Drawable,
-) : Painter() {
-    private val bitmap = drawable.toBitmap(
-        width = drawable.intrinsicWidth.coerceAtLeast(1),
-        height = drawable.intrinsicHeight.coerceAtLeast(1),
-    ).asImageBitmap()
-
-    override val intrinsicSize = androidx.compose.ui.geometry.Size(
-        bitmap.width.toFloat(),
-        bitmap.height.toFloat(),
-    )
-
-    override fun DrawScope.onDraw() {
-        drawImage(
-            bitmap,
-            dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
-        )
-    }
 }

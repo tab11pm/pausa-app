@@ -30,16 +30,16 @@ fun GestureSettings(
 ) {
     GlassCard {
         ToggleRow(
-            title = "Дыхание",
-            subtitle = "Анимация вдоха перед вопросом",
+            title = "Время на вдох",
+            subtitle = "${config.breathingSeconds} с на вдох с начала паузы",
             checked = config.breathingEnabled,
             onCheckedChange = onBreathing,
         )
         HorizontalDivider(color = Divider, thickness = 1.dp)
 
         ToggleRow(
-            title = "Задержка",
-            subtitle = "Кнопка «Продолжить» откроется не сразу",
+            title = "Задержка свайпа",
+            subtitle = "Свайп откроется через ${config.timerSeconds} с после входа в портал",
             checked = config.timerEnabled,
             onCheckedChange = onTimer,
         )

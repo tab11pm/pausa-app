@@ -34,7 +34,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
+import com.tabek.mindfulpause.data.AppBreakdown
+import com.tabek.mindfulpause.data.appBreakdown
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -56,6 +60,13 @@ data class BackupUiState(
     val busy: Boolean = false,
     val awaitingConfirmation: Boolean = false,
     val message: String? = null,
+)
+
+data class StatsState(
+    val period: Period,
+    val apps: List<AppBreakdown>? = null,
+    val summary: Stats? = null,
+    val failed: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -140,21 +151,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .map { list -> list.associate { it.packageName to it.maxOpens } }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    /** Selected stats period (drives the Stats screen). */
-    private val _period = MutableStateFlow(Period.WEEK)
-    val period: StateFlow<Period> = _period.asStateFlow()
+    private val _stats = MutableStateFlow(StatsState(Period.WEEK))
+    val stats = _stats.asStateFlow()
+    private var statsJob: Job? = null
+    var introPlayed = false
+    var selectedPackage: String? = null
 
-    /**
-     * Aggregated statistics, recomputed whenever events or the chosen period
-     * change. now is sampled at collection time inside the combine.
-     */
-    val stats: StateFlow<Stats?> =
-        combine(eventLog.events, _period) { events, period ->
-            val chartDays = if (period == Period.ALL) 30 else 7
-            computeStats(events, System.currentTimeMillis(), period, chartDays)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    init { setPeriod(Period.WEEK) }
 
-    fun setPeriod(p: Period) { _period.value = p }
+    fun setPeriod(period: Period) {
+        statsJob?.cancel()
+        _stats.value = StatsState(period)
+        statsJob = viewModelScope.launch {
+            try {
+                eventLog.events.flowOn(Dispatchers.Default).collectLatest { events ->
+                    val now = System.currentTimeMillis()
+                    val apps = withContext(Dispatchers.Default) { appBreakdown(events, now, period) }
+                    // Start the orbit as soon as we know the packages. Never wait for icons.
+                    if (_stats.value.summary == null) _stats.value = StatsState(period, apps)
+                    val summary = withContext(Dispatchers.Default) {
+                        computeStats(events, now, period, if (period == Period.ALL) 30 else 7, apps)
+                    }
+                    _stats.value = StatsState(period, apps, summary)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _stats.value = StatsState(period, failed = true)
+            }
+        }
+    }
 
     val trackedApps: StateFlow<Set<String>> =
         repo.trackedApps.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
@@ -197,20 +223,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val appsLoading = _appsLoading.asStateFlow()
     private val _appsError = MutableStateFlow<String?>(null)
     val appsError = _appsError.asStateFlow()
-
-    // Stats only need labels for packages with events, not every installed icon.
-    val statsAppLabels: StateFlow<Map<String, String>> = stats.map { summary ->
-        withContext(Dispatchers.IO) {
-            val pm = getApplication<Application>().packageManager
-            summary?.perApp.orEmpty().mapNotNull { app ->
-                runCatching {
-                    app.packageName to pm.getApplicationLabel(
-                        pm.getApplicationInfo(app.packageName, 0),
-                    ).toString()
-                }.getOrNull()
-            }.toMap()
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _hasUsagePermission = MutableStateFlow(false)
     val hasUsagePermission: StateFlow<Boolean> = _hasUsagePermission.asStateFlow()
@@ -339,6 +351,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBreathing(enabled: Boolean, seconds: Int? = null) =
         viewModelScope.launch { repo.setBreathing(enabled, seconds) }
+
+    fun setExitSound(enabled: Boolean) = viewModelScope.launch { repo.setExitSound(enabled) }
 
     fun setMessageEnabled(enabled: Boolean) =
         viewModelScope.launch { repo.setMessageEnabled(enabled) }
