@@ -52,18 +52,18 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/Pausa-${{ github.ref_name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/Unloop-${{ github.ref_name }}.apk"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Пауза ${{ github.ref_name }}
+          name: Unloop ${{ github.ref_name }}
           body: |
             Аналог OneSec — осознанный вход в соцсети и блокировка приложений.
 
             **Установка:** скачай APK ниже, открой на Android, разреши установку
             из неизвестных источников. При первом запуске выдай 3 разрешения
             (спецвозможности, показ поверх окон, отключить экономию батареи).
-          files: out/Pausa-${{ github.ref_name }}.apk
+          files: out/Unloop-${{ github.ref_name }}.apk
           draft: false
           prerelease: false

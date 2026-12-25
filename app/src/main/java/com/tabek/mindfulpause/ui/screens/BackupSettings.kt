@@ -57,7 +57,7 @@ fun BackupSettings(vm: MainViewModel) {
                     pickerError = null
                     try {
                         val date = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.ROOT).format(Date())
-                        save.launch("pausa-$date.mpbackup")
+                        save.launch("unloop-$date.mpbackup")
                     } catch (_: Exception) {
                         pickerError = "Не удалось открыть выбор файла. Проверьте, доступно ли приложение «Файлы»."
                     }
