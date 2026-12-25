@@ -1,13 +1,25 @@
 package com.tabek.mindfulpause.overlay
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.view.HapticFeedbackConstants
+import com.tabek.mindfulpause.ui.motion.WindowDecision
+import com.tabek.mindfulpause.ui.motion.Motion
+import com.tabek.mindfulpause.ui.motion.mediaSoundPool
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -19,12 +31,16 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.tabek.mindfulpause.R
 import com.tabek.mindfulpause.data.Choice
 import com.tabek.mindfulpause.data.EventLog
 import com.tabek.mindfulpause.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the full-screen pause overlay shown over a tracked app.
@@ -48,8 +64,66 @@ class PauseOverlayController(
 
     var isReminderShowing: Boolean = false
         private set
+    private var transition by mutableStateOf<Choice?>(null)
+    val isRevealing get() = transition == Choice.CONTINUED
+    val isRewarding get() = transition == Choice.REFLECTED
 
     val isShowing: Boolean get() = rootView != null
+
+    // Keep short cues alive after the user closes the window.
+    private val loadedSounds = mutableSetOf<Int>()
+    private val sounds = runCatching {
+        mediaSoundPool(2)?.apply {
+            setOnLoadCompleteListener { _, id, status -> if (status == 0) loadedSounds.add(id) }
+        }
+    }.getOrNull()
+    private fun loadSound(raw: Int) = runCatching { sounds?.load(context, raw, 1) }.getOrNull() ?: 0
+    private val glassId = loadSound(R.raw.exit_glass)
+    private val burstId = if (Motion.ORBIT_EXIT) loadSound(R.raw.orbit_burst) else 0
+    private val tickId = loadSound(R.raw.key_tick)
+    private val unlockId = loadSound(R.raw.key_unlock)
+    private val rushId = loadSound(R.raw.portal)
+    private var rushStream = 0
+
+    fun release() {
+        dismiss()
+        sounds?.release()
+    }
+
+    private fun playSound(id: Int, gain: Float, rate: Float = 1f): Int {
+        if (id !in loadedSounds) return 0
+        return runCatching { sounds?.play(id, gain, gain, 1, 0, rate) }.getOrNull() ?: 0
+    }
+
+    private var player: MediaPlayer? = null
+    private var queuedVoice: MediaPlayer? = null
+
+    private fun loadClip(clip: Int): MediaPlayer? = runCatching {
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(if (clip == R.raw.portal) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        MediaPlayer.create(context, clip, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
+    }.getOrNull()
+
+    private fun playClip(clip: MediaPlayer?, volume: Float = 1f) {
+        stopClip()
+        player = clip
+        try {
+            player?.apply {
+                setVolume(volume, volume)
+                setOnCompletionListener { if (it === player) stopClip() }
+                start()
+            }
+        } catch (_: RuntimeException) {
+            stopClip()
+        }
+    }
+
+    private fun stopClip() {
+        player?.release()
+        player = null
+    }
 
     fun show(
         targetPackage: String,
@@ -64,6 +138,60 @@ class PauseOverlayController(
 
             val lifecycleOwner = OverlayLifecycleOwner().apply { onCreate(); onResume() }
 
+            val decision = WindowDecision()
+            fun openHome(burst: Boolean) {
+                if (!decision.takeExit(activeOwner === lifecycleOwner)) return
+                if (burst && config.exitSound) playSound(burstId, .72f)
+                onExit()
+                if (burst && activeOwner === lifecycleOwner && !releaseInput()) dismiss(lifecycleOwner)
+            }
+
+            fun finish() {
+                openHome(burst = false)
+                dismiss(lifecycleOwner)
+            }
+
+            fun choose(choice: Choice) {
+                val exiting = choice == Choice.REFLECTED
+                val animated = ValueAnimator.areAnimatorsEnabled()
+                val orbit = exiting && animated && Motion.ORBIT_EXIT
+                if (!decision.accept(activeOwner === lifecycleOwner, waitForBurst = orbit)) return
+                rootView?.performHapticFeedback(
+                    if (exiting && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                    else HapticFeedbackConstants.VIRTUAL_KEY
+                )
+                if (config.exitSound) {
+                    if (exiting) playSound(glassId, .78f, .93f)
+                    else playSound(unlockId, .63f)
+                }
+                scope.launch {
+                    if (exiting) repo.incrementReflected() else repo.incrementContinued()
+                    eventLog.record(System.currentTimeMillis(), targetPackage, choice)
+                }
+                // Commit the choice on release. Only the sphere defers navigation to its burst.
+                if (!orbit) {
+                    if (exiting) onExit() else onContinue()
+                }
+                if (activeOwner !== lifecycleOwner) return
+                if (!animated || (exiting && !orbit && !releaseInput())) {
+                    dismiss(lifecycleOwner)
+                    return
+                }
+                stopClip()
+                transition = choice
+                if (!exiting && config.exitSound) rushStream = playSound(rushId, .29f, 1.72f)
+                // A suspended frame clock must never leave the accepted app covered.
+                val duration = if (exiting) Motion.EXIT_REWARD else Motion.DIVE
+                rootView?.postDelayed({ finish() }, duration * 2L)
+            }
+
+            val loadVoice = scope.launch(Dispatchers.IO) {
+                val sound = loadClip(R.raw.pause1_huli_nado)
+                // The window can close while the decoder is opening.
+                withContext(Dispatchers.Main.immediate + NonCancellable) {
+                    if (activeOwner === lifecycleOwner && transition == null) queuedVoice = sound else sound?.release()
+                }
+            }
             val composeView = ComposeView(context).apply {
                 setViewTreeLifecycleOwner(lifecycleOwner)
                 setViewTreeViewModelStoreOwner(lifecycleOwner)
@@ -78,21 +206,29 @@ class PauseOverlayController(
                 setContent {
                     PauseScreen(
                         config = config,
-                        onContinue = {
-                            scope.launch {
-                                repo.incrementContinued()
-                                eventLog.record(System.currentTimeMillis(), targetPackage, Choice.CONTINUED)
+                        transition = transition,
+                        onRevealed = { finish() },
+                        onBurst = { openHome(burst = true) },
+                        onContinue = { choose(Choice.CONTINUED) },
+                        onExit = { choose(Choice.REFLECTED) },
+                        onKeyTick = { progress ->
+                            if (config.exitSound && activeOwner === lifecycleOwner && transition == null) {
+                                playSound(tickId, .46f, .82f + .38f * progress)
                             }
-                            onContinue()
-                            dismiss(lifecycleOwner)
                         },
-                        onExit = {
-                            scope.launch {
-                                repo.incrementReflected()
-                                eventLog.record(System.currentTimeMillis(), targetPackage, Choice.REFLECTED)
+                        onPortal = {
+                            if (activeOwner === lifecycleOwner) playClip(loadClip(R.raw.portal), .65f)
+                        },
+                        onArrival = {
+                            loadVoice.join()
+                            if (activeOwner === lifecycleOwner && transition == null) {
+                                playClip(queuedVoice)
+                                queuedVoice = null
                             }
-                            onExit()
-                            dismiss(lifecycleOwner)
+                        },
+                        readVoicePositionMs = {
+                            if (activeOwner !== lifecycleOwner) null
+                            else runCatching { player?.currentPosition }.getOrNull()
                         },
                     )
                 }
@@ -196,15 +332,41 @@ class PauseOverlayController(
         }
     }
 
+    // As soon as Home opens it receives touches through the last sparks.
+    private fun releaseInput(): Boolean {
+        val view = rootView ?: return false
+        return runCatching {
+            val params = view.layoutParams as WindowManager.LayoutParams
+            params.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.alpha = context.getSystemService(InputManager::class.java)
+                    ?.maximumObscuringOpacityForTouch ?: return false
+            }
+            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            windowManager.updateViewLayout(view, params)
+            true
+        }.getOrDefault(false)
+    }
+
     fun dismiss() = dismiss(null)
 
     private fun dismiss(owner: OverlayLifecycleOwner?) {
+        if (owner != null && activeOwner !== owner) return
         rootView?.let { v ->
             try {
                 windowManager.removeView(v)
             } catch (_: Throwable) { /* already detached */ }
         }
         rootView = null
+        transition = null
+        if (rushStream != 0) {
+            runCatching { sounds?.stop(rushStream) }
+            rushStream = 0
+        }
+        stopClip()
+        queuedVoice?.release()
+        queuedVoice = null
         isReminderShowing = false
         (activeOwner ?: owner)?.onDestroy()
         activeOwner = null

@@ -27,6 +27,7 @@ internal object BackupCodec {
             "breathing_enabled" to BOOLEAN, "breathing_seconds" to INT,
             "message_enabled" to BOOLEAN, "message" to STRING,
             "timer_enabled" to BOOLEAN, "timer_seconds" to INT,
+            "exit_sound" to BOOLEAN,
             "reminder_enabled" to BOOLEAN, "reminder_minutes" to INT,
             "reflected_count" to INT, "continued_count" to INT,
         ),

@@ -14,6 +14,7 @@ class BackupCodecTest {
     private fun sample() = mapOf(
         "settings" to preferencesOf(
             booleanPreferencesKey("breathing_enabled") to false,
+            booleanPreferencesKey("exit_sound") to false,
             intPreferencesKey("reflected_count") to 42,
             stringPreferencesKey("message") to "Зачем я открываю приложение? 🌿",
             stringSetPreferencesKey("tracked_apps") to setOf("com.example.app"),

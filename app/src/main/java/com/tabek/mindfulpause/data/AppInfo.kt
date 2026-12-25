@@ -22,6 +22,8 @@ data class AppInfo(
 fun loadLaunchableApps(
     context: Context,
     socialOnly: Boolean = false,
+    socialAdded: Set<String> = emptySet(),
+    socialRemoved: Set<String> = emptySet(),
     cachedApps: List<AppInfo> = emptyList(),
 ): List<AppInfo> {
     val pm = context.packageManager
@@ -35,16 +37,20 @@ fun loadLaunchableApps(
         .distinctBy { it.packageName }
         .filter { it.packageName != context.packageName }
         // Filter before loading labels and icons: those are expensive on large devices.
-        .filter { !socialOnly || isSocialApp(it.packageName, it.category) }
+        .filter {
+            !socialOnly || isSocialApp(it.packageName, it.category, socialAdded, socialRemoved)
+        }
         .mapNotNull { ai ->
             val pkg = ai.packageName
-            cached[pkg]?.let { return@mapNotNull it }
+            val social = isSocialApp(pkg, ai.category, socialAdded, socialRemoved)
+            // Recompute isSocial on cache hits too: the user's delta may have changed.
+            cached[pkg]?.let { return@mapNotNull it.copy(isSocial = social) }
             runCatching {
                 AppInfo(
                     packageName = pkg,
                     label = pm.getApplicationLabel(ai).toString(),
                     icon = pm.getApplicationIcon(ai),
-                    isSocial = isSocialApp(pkg, ai.category),
+                    isSocial = social,
                 )
             }.getOrNull()
         }
@@ -52,8 +58,20 @@ fun loadLaunchableApps(
         .toList()
 }
 
-internal fun isSocialApp(packageName: String, category: Int): Boolean =
-    packageName in SUGGESTED_PACKAGES || category == ApplicationInfo.CATEGORY_SOCIAL
+/**
+ * Effective social membership: auto-detection (built-in catalogue + Android's
+ * SOCIAL category), overridden by the user's manual delta.
+ */
+internal fun isSocialApp(
+    packageName: String,
+    category: Int,
+    socialAdded: Set<String> = emptySet(),
+    socialRemoved: Set<String> = emptySet(),
+): Boolean = when {
+    packageName in socialRemoved -> false
+    packageName in socialAdded -> true
+    else -> packageName in SUGGESTED_PACKAGES || category == ApplicationInfo.CATEGORY_SOCIAL
+}
 
 /** Suggested social / short-video apps to surface at the top of the picker. */
 val SUGGESTED_PACKAGES = setOf(

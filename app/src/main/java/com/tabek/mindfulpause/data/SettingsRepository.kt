@@ -25,6 +25,7 @@ data class PauseConfig(
     val message: String,
     val timerEnabled: Boolean,
     val timerSeconds: Int,
+    val exitSound: Boolean = true,
 )
 
 /**
@@ -42,20 +43,43 @@ class SettingsRepository(private val context: Context) {
         val MESSAGE = stringPreferencesKey("message")
         val TIMER_ENABLED = booleanPreferencesKey("timer_enabled")
         val TIMER_SECONDS = intPreferencesKey("timer_seconds")
+        val EXIT_SOUND = booleanPreferencesKey("exit_sound")
         val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val REMINDER_MINUTES = intPreferencesKey("reminder_minutes")
         val REFLECTED_COUNT = intPreferencesKey("reflected_count")
         val CONTINUED_COUNT = intPreferencesKey("continued_count")
+        // User's manual edits on top of auto-detected social apps.
+        val SOCIAL_ADDED = stringSetPreferencesKey("social_added")
+        val SOCIAL_REMOVED = stringSetPreferencesKey("social_removed")
     }
 
     companion object {
         const val DEFAULT_BREATHING_SECONDS = 4
         const val DEFAULT_TIMER_SECONDS = 10
-        const val DEFAULT_MESSAGE = "Ты осознанно сюда заходишь?"
     }
 
     val trackedApps: Flow<Set<String>> =
         context.dataStore.data.map { it[Keys.TRACKED_APPS] ?: emptySet() }
+
+    /** Packages the user forced into the "Соцсети" tab. */
+    val socialAdded: Flow<Set<String>> =
+        context.dataStore.data.map { it[Keys.SOCIAL_ADDED] ?: emptySet() }
+
+    /** Packages the user forced out of the "Соцсети" tab. */
+    val socialRemoved: Flow<Set<String>> =
+        context.dataStore.data.map { it[Keys.SOCIAL_REMOVED] ?: emptySet() }
+
+    /**
+     * Replace the whole "Соцсети" delta at once. The UI edits this as a draft
+     * and only commits here when the user confirms, so a session of edits is
+     * a single write.
+     */
+    suspend fun setSocialOverrides(socialAdded: Set<String>, socialRemoved: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SOCIAL_ADDED] = socialAdded
+            prefs[Keys.SOCIAL_REMOVED] = socialRemoved
+        }
+    }
 
     val reminderConfig: Flow<ReminderConfig> = context.dataStore.data.map { p ->
         ReminderConfig(
@@ -63,6 +87,10 @@ class SettingsRepository(private val context: Context) {
             intervalMinutes = p[Keys.REMINDER_MINUTES]
                 ?.takeIf { it in ReminderConfig.INTERVALS } ?: 5,
         )
+    }
+
+    suspend fun setExitSound(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXIT_SOUND] = enabled }
     }
 
     suspend fun setReminderEnabled(enabled: Boolean) {
@@ -79,9 +107,10 @@ class SettingsRepository(private val context: Context) {
             breathingEnabled = p[Keys.BREATHING_ENABLED] ?: true,
             breathingSeconds = p[Keys.BREATHING_SECONDS] ?: DEFAULT_BREATHING_SECONDS,
             messageEnabled = p[Keys.MESSAGE_ENABLED] ?: true,
-            message = p[Keys.MESSAGE] ?: DEFAULT_MESSAGE,
+            message = p[Keys.MESSAGE].orEmpty(),
             timerEnabled = p[Keys.TIMER_ENABLED] ?: false,
             timerSeconds = p[Keys.TIMER_SECONDS] ?: DEFAULT_TIMER_SECONDS,
+            exitSound = p[Keys.EXIT_SOUND] ?: true,
         )
     }
 
