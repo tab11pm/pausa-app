@@ -32,7 +32,7 @@ internal fun PermissionGate(
         SectionTitle("ОБЯЗАТЕЛЬНЫЕ РАЗРЕШЕНИЯ")
         GlassCard {
             PermissionStep(Icons.Outlined.AccessibilityNew, "Спецвозможности",
-                "Включи службу «Пауза», чтобы распознавать открытие приложений.",
+                "Включи службу «Unloop», чтобы распознавать открытие приложений.",
                 permissions.accessibilityEnabled, onRequestAccessibility)
             HorizontalDivider(Modifier.padding(start = 54.dp), color = Divider)
             PermissionStep(Icons.Outlined.Layers, "Поверх других окон",

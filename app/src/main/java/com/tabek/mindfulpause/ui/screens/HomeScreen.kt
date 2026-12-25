@@ -196,8 +196,8 @@ internal fun pauseScope(count: Int): String = when {
 private fun HomeHeader(ready: Boolean, count: Int, configure: () -> Unit) {
     val (status, color) = when {
         !ready -> "Нужен доступ" to Color(0xFFFFCF90)
-        count == 0 -> "Готова" to Ice
-        else -> "Активна" to Lagoon
+        count == 0 -> "Готово" to Ice
+        else -> "Активно" to Lagoon
     }
     BoxWithConstraints(Modifier.fillMaxWidth().drawWithCache {
         val core = Offset(size.width * .76f, size.height * .49f)
@@ -221,7 +221,7 @@ private fun HomeHeader(ready: Boolean, count: Int, configure: () -> Unit) {
                 Text(status, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(7.dp))
-            Text("Пауза", Modifier.semantics { heading() }, color = TextPrimary, fontSize = 40.sp,
+            Text("Unloop", Modifier.semantics { heading() }, color = TextPrimary, fontSize = 40.sp,
                 lineHeight = 45.sp, letterSpacing = (-1.35).sp, fontWeight = FontWeight.Bold)
             Text(pauseScope(count), color = Mist, fontSize = 15.sp, lineHeight = 21.sp)
             Spacer(Modifier.height(17.dp))
